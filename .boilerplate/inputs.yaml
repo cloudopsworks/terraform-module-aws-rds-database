@@ -34,6 +34,8 @@
 #                                                #            When false, the module generates the password, stores it in its own
 #                                                #            Secrets Manager secret and sends it to RDS as a write-only argument
 #   managed_password_rotation: false             # (Optional) Enable AWS managed password rotation; default: false. Requires managed_password: true
+#                                                #            On an existing instance apply managed_password: true with this set to
+#                                                #            false first, then apply again with both set to true
 #   password_secret_kms_key_id: ""               # (Optional) KMS key ID/alias for password secret
 #   rotation_lambda_name: ""                     # (Optional) Existing Lambda name rotating the module managed secret; only when managed_password is false
 #   password_rotation_period: 90                 # (Optional) Rotation period in days; default: 90. Also drives regeneration of the module managed password
