@@ -67,6 +67,7 @@ for RDS deployments, including:
 | Upstream module | `terraform-aws-modules/rds/aws` `~> 7.0` |
 | Master password | When `settings.managed_password` is `false` the module generates the password and passes it to RDS through the write-only arguments `password_wo` / `password_wo_version`, so the plaintext value never lands in the Terraform state of the RDS instance. The credentials are published to a module owned Secrets Manager secret |
 | Password rotation | `settings.password_rotation_period` drives AWS Secrets Manager rotation when `settings.managed_password_rotation` is `true`, and the regeneration cadence of the module generated password otherwise |
+| AWS managed password on an existing instance | Switching an existing instance to `settings.managed_password: true` with rotation is a two phase apply. First apply with `managed_password: true` and `managed_password_rotation: false`, so RDS creates its Secrets Manager secret. Then apply again with both set to `true` to enable the rotation on that secret. See the example below |
 | Subnet group | The module never creates a DB subnet group, `vpc.subnet_group` must reference an existing one |
 | Encryption key | `settings.encryption` takes precedence over `settings.storage.encryption`. Supply `kms_key_id` or `kms_key_alias`; the alias is resolved to its target key and the `alias/` prefix is added when missing. When encryption is enabled and neither is set, the module creates and manages its own KMS key and alias |
 | CloudWatch and Performance Insights keys | Each takes its own `kms_key_id` / `kms_key_alias`. When neither is set they fall back to the module managed key only, never to an operator supplied encryption key, and to AWS default encryption when the module owns no key. CloudWatch Logs and Performance Insights can only use a key whose policy grants them, and the module can guarantee that on its own key alone. An AWS managed key such as `aws/rds` carries no such grant and its policy cannot be edited, so reusing it for logs or Performance Insights fails at apply |
@@ -160,6 +161,8 @@ settings:                                      # (Required) Root map for RDS ins
                                                #            When false, the module generates the password, stores it in its own
                                                #            Secrets Manager secret and sends it to RDS as a write-only argument
   managed_password_rotation: false             # (Optional) Enable AWS managed password rotation; default: false. Requires managed_password: true
+                                               #            On an existing instance apply managed_password: true with this set to
+                                               #            false first, then apply again with both set to true
   password_secret_kms_key_id: ""               # (Optional) KMS key ID/alias for password secret
   rotation_lambda_name: ""                     # (Optional) Existing Lambda name rotating the module managed secret; only when managed_password is false
   password_rotation_period: 90                 # (Optional) Rotation period in days; default: 90. Also drives regeneration of the module managed password
@@ -368,6 +371,48 @@ security_groups:
   allow_cidrs:
     - "10.20.0.0/16"
 ```
+
+### Switching an existing instance to AWS managed credentials with rotation
+
+An instance created with module managed credentials (`managed_password: false`) moves to
+AWS managed credentials in two applies. RDS only creates its Secrets Manager secret while
+the first apply runs, and rotation can only be configured once that secret exists.
+
+| Phase | `managed_password` | `managed_password_rotation` | Result |
+| --- | --- | --- | --- |
+| 1 | `true` | `false` | RDS takes over the master password and creates its Secrets Manager secret |
+| 2 | `true` | `true` | Secrets Manager rotation is enabled on the RDS managed secret |
+
+Phase 1, apply with rotation still off:
+
+```yaml
+settings:
+  # ... existing settings unchanged ...
+  managed_password: true
+  managed_password_rotation: false
+```
+
+```sh
+terragrunt apply
+```
+
+Phase 2, once phase 1 has completed, enable rotation and apply again:
+
+```yaml
+settings:
+  # ... existing settings unchanged ...
+  managed_password: true
+  managed_password_rotation: true
+  password_rotation_period: 30
+```
+
+```sh
+terragrunt apply
+```
+
+During the phase 1 plan the `rds_secrets_credentials` output and the secret references in
+`hoop_connections` are empty, because the secret does not exist yet. They are filled in when
+the apply completes.
 
 ### MySQL with module managed credentials and an existing security group
 
