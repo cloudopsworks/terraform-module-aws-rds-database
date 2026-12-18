@@ -18,18 +18,19 @@ locals {
     dbInstanceIdentifier = module.this.db_instance_identifier
     sslmode              = "require"
   }
-  # The AWS managed master secret is created by RDS itself. Its friendly name has to be read
-  # back from the API: the last segment of its ARN carries the random suffix Secrets Manager
-  # appends, so it is not usable as a name by consumers
-  master_user_secret_name = one(data.aws_secretsmanager_secret.rds_managed[*].name)
+  # The AWS managed master secret is created by RDS itself. The last segment of its ARN is the
+  # secret name followed by the "-" plus six random characters Secrets Manager always appends,
+  # so the name is the ARN resource segment with that suffix stripped.
+  # It is derived instead of looked up because the ARN is null while an existing instance is
+  # switched to managed_password: the provider plans master_user_secret from prior state, so a
+  # lookup by ARN fails the plan, and the secret may not exist until the change is applied
+  master_user_secret_name = try(
+    regex("^arn:[^:]+:secretsmanager:[^:]+:[^:]+:secret:(.+)-[A-Za-z0-9]{6}$", module.this.db_instance_master_user_secret_arn)[0],
+    null
+  )
 
   secret_name        = local.db_name != null ? format("%s/%s/%s/%s/master-rds-credentials", local.secret_store_path, var.settings.engine_type, module.this.db_instance_identifier, local.db_name) : null
   secret_description = local.db_name != null ? format("RDS Aurora Master credentials - %s - %s - %s - %s", local.master_username, var.settings.engine_type, module.this.db_instance_name, local.db_name) : null
-}
-
-data "aws_secretsmanager_secret" "rds_managed" {
-  count = local.managed_password ? 1 : 0
-  arn   = module.this.db_instance_master_user_secret_arn
 }
 
 # Secrets saving
